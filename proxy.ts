@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ES_PRODUCCION } from "@/lib/entorno";
 
 const REPORT_ENDPOINT = "/api/csp-report";
 
@@ -47,8 +48,10 @@ const MARKETING_PREFIXES = [
  * Excepciones que SIEMPRE son estrictas aunque un prefijo de marketing las
  * cubra: artículos que renderizan HTML de WordPress con dangerouslySetInnerHTML.
  * (El listado /beyond-tech/blog no renderiza contenido externo y es marketing.)
+ * Y la consulta de casos del Centro de Servicio, que muestra datos del cliente
+ * (texto de sus casos) traídos de la mesa de servicio.
  */
-const STRICT_OVERRIDES = ["/beyond-tech/blog/"];
+const STRICT_OVERRIDES = ["/beyond-tech/blog/", "/osc-connect/centro-de-servicio/casos"];
 
 function isStrictRoute(pathname: string): boolean {
   if (STRICT_OVERRIDES.some((p) => pathname.startsWith(p))) return true;
@@ -83,7 +86,58 @@ function buildCsp(scriptSrc: string): string {
   ].join("; ");
 }
 
+/*
+ * Asistente virtual: el widget llama a /agente-api/* por ruta relativa y aquí,
+ * en tiempo de ejecución, se reenvía al orquestador (proyecto GCP
+ * agente-ai-511121). Se hace en el proxy y no en `rewrites()` de next.config
+ * porque aquello se resuelve en el build y la URL del orquestador debe poder
+ * cambiarse con una variable de entorno del servicio (AGENTE_API_ORIGIN) sin
+ * reconstruir la imagen. El navegador nunca sale del origen: sin CORS ni CSP.
+ */
+const AGENTE_API_PREFIX = "/agente-api/";
+
+/*
+ * El balanceador de Google deja X-Forwarded-For como
+ * "<valores que trajera el cliente>, <IP real del cliente>, <IP del balanceador>":
+ * la IP fiable es la penúltima. Lo que el cliente haya puesto por su cuenta se ignora.
+ */
+function ipDelVisitante(xff: string | null): string | null {
+  if (!xff) return null;
+  const partes = xff.split(",").map((s) => s.trim()).filter(Boolean);
+  if (partes.length >= 2) return partes[partes.length - 2];
+  return partes[0] ?? null;
+}
+
 export function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname.startsWith(AGENTE_API_PREFIX)) {
+    // La aceptación de la política de datos la entrega el servidor (/api/nova/aceptacion), con la
+    // evidencia que él mismo arma: desde el navegador esta ruta no existe.
+    // Sin distinguir mayúsculas ni barras repetidas: el orquestador (Express) tampoco las distingue.
+    if (request.nextUrl.pathname.toLowerCase().replace(/\/{2,}/g, "/").replace(/\/+$/, "") === "/agente-api/aceptacion") {
+      return NextResponse.json({ error: "No encontrado" }, { status: 404 });
+    }
+    const origin = (process.env.AGENTE_API_ORIGIN ?? "").replace(/\/+$/, "");
+    if (!origin) {
+      return NextResponse.json({ error: "Asistente no disponible" }, { status: 503 });
+    }
+    const destino = new URL(request.nextUrl.pathname + request.nextUrl.search, origin);
+    // El orquestador ve como cliente la IP de salida de este servicio (todos los
+    // visitantes compartirían un mismo límite de tasa). Se le pasa la IP real del
+    // visitante y un token compartido (AGENTE_ORIGEN_TOKEN) para que solo acepte
+    // ese dato, y solo tráfico, que venga de la web.
+    const headers = new Headers(request.headers);
+    // Al orquestador no le llegan las cookies ni credenciales del visitante, ni cabeceras x-agente-* que
+    // haya puesto por su cuenta: las únicas válidas son las que se fijan aquí abajo.
+    for (const nombre of [...headers.keys()]) {
+      if (nombre === "cookie" || nombre === "authorization" || nombre.startsWith("x-agente-")) headers.delete(nombre);
+    }
+    const ipVisitante = ipDelVisitante(request.headers.get("x-forwarded-for"));
+    if (ipVisitante) headers.set("x-agente-cliente-ip", ipVisitante);
+    const token = process.env.AGENTE_ORIGEN_TOKEN ?? "";
+    if (token) headers.set("x-agente-origen", token);
+    return NextResponse.rewrite(destino, { request: { headers } });
+  }
+
   const isDev = process.env.NODE_ENV === "development";
   const devEval = isDev ? " 'unsafe-eval'" : "";
   const analyticsHosts =
@@ -108,6 +162,9 @@ export function proxy(request: NextRequest) {
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy-Report-Only", csp);
   response.headers.set("Reporting-Endpoints", `csp-endpoint="${REPORT_ENDPOINT}"`);
+  // QA: que ningún buscador indexe web-qa.* aunque IAP se desactive algún día.
+  // Cabecera en runtime: cubre también estáticos y rutas que no leen metadata.
+  if (!ES_PRODUCCION) response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
 
   return response;
 }

@@ -7,6 +7,8 @@
  * MB llega hasta el driver de Firestore antes de fallar.
  */
 
+import { FALTA_CONSENTIMIENTO } from "./consentimiento";
+
 /** Países atendidos. Es la fuente de verdad: la usa el <select> y la valida el servidor. */
 export const COUNTRIES = [
   "Argentina", "Bolivia", "Brasil", "Chile", "Colombia",
@@ -109,6 +111,8 @@ export interface ContactoInput {
   telefono: string | null;
   pais: string;
   mensaje: string | null;
+  /** Aceptación de la política de tratamiento de datos. Siempre `true` si el envío es válido. */
+  consentimiento: true;
 }
 
 /**
@@ -146,6 +150,9 @@ export function validateContacto(body: unknown): Validated<ContactoInput> {
     return { ok: false, error: "El país seleccionado no es válido" };
   }
 
+  // Sin la casilla de la política de datos marcada no se guarda el mensaje.
+  if (b.consentimiento !== true) return { ok: false, error: FALTA_CONSENTIMIENTO };
+
   return {
     ok: true,
     value: {
@@ -156,6 +163,7 @@ export function validateContacto(body: unknown): Validated<ContactoInput> {
       telefono: telefono.value,
       pais,
       mensaje: mensaje.value,
+      consentimiento: true,
     },
   };
 }
@@ -176,7 +184,7 @@ export interface FrenteCriticoInput {
   sector: string;
   horizonte: string;
   prioridad: string;
-  /** Evidencia de la autorización de contacto (Ley 1581 / Habeas Data). Siempre `true` si el envío es válido. */
+  /** Aceptación de la política de tratamiento de datos (Ley 1581 / Habeas Data). Siempre `true` si el envío es válido. */
   consentimiento: true;
 }
 
@@ -235,7 +243,7 @@ export function validateFrenteCritico(body: unknown): Validated<FrenteCriticoInp
   // El checkbox es obligatorio en el cliente, pero la evidencia legal de la
   // autorización se guarda en el servidor: solo se acepta el booleano `true`.
   if (b.consentimiento !== true) {
-    return { ok: false, error: "Necesitamos su autorización para poder contactarle" };
+    return { ok: false, error: FALTA_CONSENTIMIENTO };
   }
 
   return {
@@ -251,6 +259,300 @@ export function validateFrenteCritico(body: unknown): Validated<FrenteCriticoInp
       horizonte,
       prioridad: prioridad.value,
       consentimiento: true,
+    },
+  };
+}
+
+/* ── Centro de Servicio al Cliente (casos en la mesa de servicio OSC One) ── */
+
+/** Código ISO-3166 de cada país de `COUNTRIES`: es lo que recibe la mesa de servicio. */
+export const COUNTRY_ISO: Record<(typeof COUNTRIES)[number], string> = {
+  Argentina: "AR", Bolivia: "BO", Brasil: "BR", Chile: "CL", Colombia: "CO",
+  "Costa Rica": "CR", Ecuador: "EC", "El Salvador": "SV", "Estados Unidos": "US",
+  Guatemala: "GT", Honduras: "HN", "México": "MX", Nicaragua: "NI", "Panamá": "PA",
+  "Perú": "PE", Uruguay: "UY",
+};
+
+/**
+ * Severidad que declara el cliente. Es la fuente de verdad del formulario y del
+ * servidor; la mesa la recibe como urgencia y el especialista fija la prioridad final.
+ */
+export const SEVERIDADES = [
+  { codigo: "P1", etiqueta: "Crítico", urgencia: "critica" },
+  { codigo: "P2", etiqueta: "Alto", urgencia: "alta" },
+  { codigo: "P3", etiqueta: "Medio", urgencia: "media" },
+  { codigo: "P4", etiqueta: "Bajo", urgencia: "baja" },
+] as const;
+
+/** Mínimo que exige la mesa para la descripción de un caso. */
+export const CASO_DESCRIPCION_MIN = 10;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** Número de caso como lo escribe una persona: prefijo opcional y número (SAC-000123, pqr 12, 45). */
+const CASO_RE = /^(?:[A-Za-z]{2,5}[-\s]?)?\d{1,6}$/;
+
+export interface CasoInput {
+  nombre: string;
+  empresa: string;
+  email: string;
+  telefono: string | null;
+  pais: string;
+  /** ISO-3166 de `pais`. */
+  paisIso: string;
+  contrato: string | null;
+  servicio: string;
+  severidad: (typeof SEVERIDADES)[number];
+  descripcion: string;
+  /** Identificador del envío (lo genera el formulario al montarse): un reintento no abre otro caso. */
+  envioId: string;
+}
+
+/** Valida el cuerpo de `POST /api/caso`. */
+export function validateCaso(body: unknown): Validated<CasoInput> {
+  if (!body || typeof body !== "object") return { ok: false, error: "Cuerpo de la petición inválido" };
+  const b = body as Record<string, unknown>;
+
+  const nombre = required(b.nombre, "nombre", MAX.nombre);
+  if (!nombre.ok) return nombre;
+  if (nombre.value.length < 2) return { ok: false, error: 'El campo "nombre" es demasiado corto' };
+
+  const empresa = required(b.empresa, "empresa", MAX.empresa);
+  if (!empresa.ok) return empresa;
+
+  const mail = email(b.email);
+  if (!mail.ok) return mail;
+  // La mesa admite hasta 120 caracteres de correo.
+  if (mail.value.length > 120) return { ok: false, error: "El correo excede la longitud permitida" };
+
+  const telefono = optional(b.telefono, "telefono", MAX.telefono);
+  if (!telefono.ok) return telefono;
+
+  const pais = text(b.pais);
+  if (!pais) return { ok: false, error: 'El campo "país" es obligatorio' };
+  if (!(COUNTRIES as readonly string[]).includes(pais)) return { ok: false, error: "El país seleccionado no es válido" };
+
+  const contrato = optional(b.contrato, "contrato", 80);
+  if (!contrato.ok) return contrato;
+
+  const servicio = required(b.servicio, "servicio afectado", 120);
+  if (!servicio.ok) return servicio;
+
+  const severidad = SEVERIDADES.find((s) => s.codigo === text(b.severidad));
+  if (!severidad) return { ok: false, error: "La severidad seleccionada no es válida" };
+
+  const descripcion = required(b.descripcion, "descripción", MAX.mensaje, true);
+  if (!descripcion.ok) return descripcion;
+  if (descripcion.value.length < CASO_DESCRIPCION_MIN) {
+    return { ok: false, error: `Describa el caso con al menos ${CASO_DESCRIPCION_MIN} caracteres` };
+  }
+
+  // Sin la casilla de la política de datos marcada no se abre el caso.
+  if (b.consentimiento !== true) return { ok: false, error: FALTA_CONSENTIMIENTO };
+
+  const envioId = text(b.envioId);
+  if (!envioId || !UUID_RE.test(envioId)) return { ok: false, error: "Recargue la página e intente de nuevo" };
+
+  return {
+    ok: true,
+    value: {
+      nombre: nombre.value,
+      empresa: empresa.value,
+      email: mail.value,
+      telefono: telefono.value,
+      pais,
+      paisIso: COUNTRY_ISO[pais as (typeof COUNTRIES)[number]],
+      contrato: contrato.value,
+      servicio: servicio.value,
+      severidad,
+      descripcion: descripcion.value,
+      envioId: envioId.toLowerCase(),
+    },
+  };
+}
+
+/** Número de caso de una consulta (`SAC-000123`), normalizado a mayúsculas y sin espacios sobrantes. */
+export function validateNumeroCaso(raw: unknown): Validated<string> {
+  const v = line(raw);
+  if (!v || !CASO_RE.test(v)) return { ok: false, error: "Escriba el número de caso tal como llegó en el correo (por ejemplo, SAC-000123)" };
+  return { ok: true, value: v.toUpperCase() };
+}
+
+/** Código de verificación de 6 dígitos que llega al correo registrado en el caso. */
+export function validateCodigoConsulta(raw: unknown): Validated<string> {
+  const v = line(raw)?.replace(/\s+/g, "");
+  if (!v || !/^\d{6}$/.test(v)) return { ok: false, error: "El código tiene 6 dígitos" };
+  return { ok: true, value: v };
+}
+
+/* ── Radicar una solicitud (todo lo que no es un caso de cliente) ───────── */
+
+/** Clases de PQRS. Fuente de verdad del <select> y del servidor. */
+export const TIPOS_PQRS = [
+  { id: "peticion", etiqueta: "Petición" },
+  { id: "queja", etiqueta: "Queja" },
+  { id: "reclamo", etiqueta: "Reclamo" },
+  { id: "sugerencia", etiqueta: "Sugerencia" },
+  { id: "felicitacion", etiqueta: "Felicitación" },
+] as const;
+
+/** Certificados que se piden por este canal: solo para personas sin vínculo vigente con OSC. */
+export const TIPOS_CERTIFICADO = [
+  { id: "retirado_con_contratos_anteriores", etiqueta: "Trabajé en OSC (ya no tengo contrato vigente)" },
+  { id: "prestador_de_servicios", etiqueta: "Fui prestador de servicios" },
+  { id: "aprendiz", etiqueta: "Fui aprendiz o practicante" },
+] as const;
+
+export const TIPOS_DOCUMENTO = ["CC", "CE", "PAS", "DNI", "RUT", "CURP", "Otro"] as const;
+
+export type CampoSolicitud =
+  | "empresa" | "cargo" | "servicio_interes" | "tipo_pqrs" | "tipo_documento"
+  | "numero_documento" | "tipo_certificado" | "dirigido_a" | "nit" | "referencia";
+
+export interface SolicitudTipo {
+  /** Id del servicio en el catálogo de la mesa: ella resuelve el área y el prefijo del radicado. */
+  id: string;
+  etiqueta: string;
+  ayuda: string;
+  solicitante: "exempleado" | "prospecto" | "otro";
+  requeridos: readonly CampoSolicitud[];
+  opcionales: readonly CampoSolicitud[];
+  descripcionObligatoria: boolean;
+}
+
+/**
+ * Solicitudes que se radican en la mesa de servicio desde "Radicar una solicitud".
+ * Son los mismos servicios y los mismos datos que reúne el asistente NOVA.
+ * El caso de cliente no está aquí: tiene su propio formulario en el Centro de Servicio.
+ */
+export const SOLICITUDES: readonly SolicitudTipo[] = [
+  {
+    id: "pqrs", etiqueta: "PQRS", ayuda: "Petición, queja, reclamo, sugerencia o felicitación.",
+    solicitante: "otro", requeridos: ["tipo_pqrs"], opcionales: ["empresa"], descripcionObligatoria: true,
+  },
+  {
+    id: "certificado-laboral", etiqueta: "Certificado laboral", ayuda: "Para quienes ya no tienen vínculo vigente con OSC.",
+    solicitante: "exempleado", requeridos: ["tipo_certificado", "tipo_documento", "numero_documento", "dirigido_a"], opcionales: [], descripcionObligatoria: false,
+  },
+  {
+    id: "solicitud-proveedor", etiqueta: "Proveedores", ayuda: "Ser proveedor, acceso al portal o estado de una factura o pago.",
+    solicitante: "otro", requeridos: ["empresa"], opcionales: ["nit", "referencia"], descripcionObligatoria: true,
+  },
+  {
+    id: "prospecto", etiqueta: "Información comercial", ayuda: "Conocer nuestras soluciones o recibir una propuesta.",
+    solicitante: "prospecto", requeridos: ["empresa", "servicio_interes"], opcionales: ["cargo"], descripcionObligatoria: true,
+  },
+  {
+    id: "cotizacion", etiqueta: "Cotización", ayuda: "Cotización formal de un servicio o proyecto concreto.",
+    solicitante: "prospecto", requeridos: ["empresa", "servicio_interes"], opcionales: ["cargo"], descripcionObligatoria: true,
+  },
+  {
+    id: "otra-solicitud", etiqueta: "Otra solicitud", ayuda: "Prensa, alianzas, inversionistas o cualquier otro tema.",
+    solicitante: "otro", requeridos: [], opcionales: ["empresa"], descripcionObligatoria: true,
+  },
+];
+
+/** Etiqueta y tope de cada dato propio de un tipo de solicitud. */
+export const CAMPOS_SOLICITUD: Record<CampoSolicitud, { etiqueta: string; max: number }> = {
+  empresa: { etiqueta: "Empresa u organización", max: MAX.empresa },
+  cargo: { etiqueta: "Cargo", max: MAX.rol },
+  servicio_interes: { etiqueta: "Servicio o solución de interés", max: 160 },
+  tipo_pqrs: { etiqueta: "Tipo de PQRS", max: 20 },
+  tipo_documento: { etiqueta: "Tipo de documento", max: 10 },
+  numero_documento: { etiqueta: "Número de documento", max: 30 },
+  tipo_certificado: { etiqueta: "Su vínculo con OSC", max: 60 },
+  dirigido_a: { etiqueta: "¿A quién va dirigido el certificado?", max: 160 },
+  nit: { etiqueta: "NIT o identificación tributaria", max: 30 },
+  referencia: { etiqueta: "N.º de factura, orden u otra referencia", max: 80 },
+};
+
+/** Opciones de los datos que se eligen de una lista (valor que viaja → texto que se muestra). */
+export const OPCIONES_SOLICITUD: Partial<Record<CampoSolicitud, readonly { id: string; etiqueta: string }[]>> = {
+  tipo_pqrs: TIPOS_PQRS,
+  tipo_certificado: TIPOS_CERTIFICADO,
+  tipo_documento: TIPOS_DOCUMENTO.map((d) => ({ id: d, etiqueta: d })),
+};
+
+export interface SolicitudInput {
+  tipo: SolicitudTipo;
+  nombre: string;
+  email: string;
+  telefono: string | null;
+  pais: string;
+  paisIso: string;
+  descripcion: string | null;
+  /** Solo los datos propios del tipo elegido (los de otros tipos se descartan). */
+  datos: Partial<Record<CampoSolicitud, string>>;
+  envioId: string;
+}
+
+/** Valida el cuerpo de `POST /api/solicitud`. */
+export function validateSolicitud(body: unknown): Validated<SolicitudInput> {
+  if (!body || typeof body !== "object") return { ok: false, error: "Cuerpo de la petición inválido" };
+  const b = body as Record<string, unknown>;
+
+  const idTipo = text(b.tipo);
+  const tipo = SOLICITUDES.find((s) => s.id === idTipo);
+  if (!tipo) return { ok: false, error: "Seleccione el tipo de solicitud" };
+
+  const nombre = required(b.nombre, "nombre", MAX.nombre);
+  if (!nombre.ok) return nombre;
+  if (nombre.value.length < 2) return { ok: false, error: 'El campo "nombre" es demasiado corto' };
+
+  const mail = email(b.email);
+  if (!mail.ok) return mail;
+  // La mesa admite hasta 120 caracteres de correo.
+  if (mail.value.length > 120) return { ok: false, error: "El correo excede la longitud permitida" };
+
+  const telefono = optional(b.telefono, "teléfono", MAX.telefono);
+  if (!telefono.ok) return telefono;
+
+  const pais = text(b.pais);
+  if (!pais) return { ok: false, error: 'El campo "país" es obligatorio' };
+  if (!(COUNTRIES as readonly string[]).includes(pais)) return { ok: false, error: "El país seleccionado no es válido" };
+
+  const datos: Partial<Record<CampoSolicitud, string>> = {};
+  const campos = [
+    ...tipo.requeridos.map((campo) => ({ campo, obligatorio: true })),
+    ...tipo.opcionales.map((campo) => ({ campo, obligatorio: false })),
+  ];
+  for (const { campo, obligatorio } of campos) {
+    const def = CAMPOS_SOLICITUD[campo];
+    const v = obligatorio ? required(b[campo], def.etiqueta, def.max) : optional(b[campo], def.etiqueta, def.max);
+    if (!v.ok) return v;
+    if (!v.value) continue;
+    const lista = OPCIONES_SOLICITUD[campo];
+    if (lista && !lista.some((o) => o.id === v.value)) return { ok: false, error: `El valor de "${def.etiqueta}" no es válido` };
+    datos[campo] = v.value;
+  }
+
+  const descripcion = tipo.descripcionObligatoria
+    ? required(b.descripcion, "descripción", MAX.mensaje, true)
+    : optional(b.descripcion, "descripción", MAX.mensaje, true);
+  if (!descripcion.ok) return descripcion;
+  if (tipo.descripcionObligatoria && (descripcion.value ?? "").length < CASO_DESCRIPCION_MIN) {
+    return { ok: false, error: `Describa su solicitud con al menos ${CASO_DESCRIPCION_MIN} caracteres` };
+  }
+
+  // La autorización de tratamiento de datos se valida en el servidor: solo vale el booleano `true`.
+  if (b.consentimiento !== true) {
+    return { ok: false, error: FALTA_CONSENTIMIENTO };
+  }
+
+  const envioId = text(b.envioId);
+  if (!envioId || !UUID_RE.test(envioId)) return { ok: false, error: "Recargue la página e intente de nuevo" };
+
+  return {
+    ok: true,
+    value: {
+      tipo,
+      nombre: nombre.value,
+      email: mail.value,
+      telefono: telefono.value,
+      pais,
+      paisIso: COUNTRY_ISO[pais as (typeof COUNTRIES)[number]],
+      descripcion: descripcion.value,
+      datos,
+      envioId: envioId.toLowerCase(),
     },
   };
 }

@@ -3,6 +3,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { envios, MODULOS } from "@/lib/firebase/server";
 import { validateContacto, detectBot } from "@/lib/forms";
 import { readJson, clientMeta } from "@/lib/request";
+import { evidenciaConsentimiento, registrarAceptacionSinCaso } from "@/lib/consentimiento-servidor";
 
 /** POST /api/contacto — registra un lead en `formularios/web_contacto/envios`. */
 export async function POST(req: NextRequest) {
@@ -20,9 +21,14 @@ export async function POST(req: NextRequest) {
   const valid = validateContacto(parsed.body);
   if (!valid.ok) return NextResponse.json({ error: valid.error }, { status: 400 });
 
+  // Aceptación de la política de datos: qué versión, qué texto, cuándo y desde dónde.
+  const acepta = await evidenciaConsentimiento(req, parsed.body, "contacto");
+  if (!acepta.ok) return NextResponse.json({ error: acepta.error }, { status: acepta.status });
+
   try {
     const ref = await envios(MODULOS.contacto).add({
       ...valid.value,
+      autorizacionDatos: acepta.evidencia,
       estado: "nuevo",
       origen: "web-corporativa",
       // `notificado: false` es lo que consulta el barrido `resend-pending-leads`
@@ -32,6 +38,8 @@ export async function POST(req: NextRequest) {
       meta: clientMeta(req),
     });
     console.log(`[contacto] envío registrado ${ref.id}`);
+    // La aceptación queda también en el registro único de la mesa de servicio (consulta de Legal).
+    await registrarAceptacionSinCaso(acepta.evidencia, { correo: valid.value.email, nombre: valid.value.nombre }, `web:contacto:${ref.id}`);
     // La notificación por correo la envía la Cloud Function `notify-web-contacto`
     // (trigger de Firestore): este servicio público no tiene permisos de Gmail.
     return NextResponse.json({ ok: true });
