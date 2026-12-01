@@ -139,21 +139,20 @@ if (Existe-Gcloud @("secrets", "describe", $secretoToken, "--project", $Project)
 
 # Mesa de servicio (OSC One): formulario de casos y consulta de casos del Centro de Servicio
 # (lib/esm.ts). La web llama al canal /api/intake de la mesa con la clave del canal, que vive en
-# Secret Manager del proyecto de datos de la mesa. Por ahora solo QA: en producción el canal de
-# la mesa aún no está publicado, y sin estas variables los formularios responden 503 con el
-# canal alterno (nunca simulan que el caso quedó creado).
-if ($Entorno -ne "prod") {
-  $esmProyecto = "esm-osc-one"
-  $esmSecreto  = "esm-intake-api-key-$Entorno"
-  if (Existe-Gcloud @("secrets", "describe", $esmSecreto, "--project", $esmProyecto)) {
-    $vars += "ESM_INTAKE_URL=https://esm-$Entorno.$Dominio/api/intake"
-    gcloud secrets add-iam-policy-binding $esmSecreto --project $esmProyecto `
-      --member "serviceAccount:$sa" --role roles/secretmanager.secretAccessor --quiet | Out-Null
-    $esmNumero = gcloud projects describe $esmProyecto --format "value(projectNumber)"
-    $secretos += ",ESM_INTAKE_KEY=projects/$esmNumero/secrets/${esmSecreto}:latest"
-  } else {
-    Write-Warning "No existe el secreto ${esmSecreto} en ${esmProyecto}: el Centro de Servicio quedará sin conexión a la mesa."
-  }
+# Secret Manager del proyecto de datos de la mesa (esm-intake-api-key[-qa]). Producción usa el
+# canal de osc-one.*; QA el de esm-qa.*. Sin estas variables los formularios responden 503 con
+# el canal alterno (nunca simulan que el caso quedó creado).
+$esmProyecto = "esm-osc-one"
+$esmSecreto  = "esm-intake-api-key$sufijo"
+$esmHost     = if ($Entorno -eq "prod") { "osc-one.$Dominio" } else { "esm-$Entorno.$Dominio" }
+if (Existe-Gcloud @("secrets", "describe", $esmSecreto, "--project", $esmProyecto)) {
+  $vars += "ESM_INTAKE_URL=https://$esmHost/api/intake"
+  gcloud secrets add-iam-policy-binding $esmSecreto --project $esmProyecto `
+    --member "serviceAccount:$sa" --role roles/secretmanager.secretAccessor --quiet | Out-Null
+  $esmNumero = gcloud projects describe $esmProyecto --format "value(projectNumber)"
+  $secretos += ",ESM_INTAKE_KEY=projects/$esmNumero/secrets/${esmSecreto}:latest"
+} else {
+  Write-Warning "No existe el secreto ${esmSecreto} en ${esmProyecto}: el Centro de Servicio quedará sin conexión a la mesa."
 }
 
 # Política de tratamiento de datos desde QUALITA (lib/qualita.ts): los formularios y el asistente enlazan la

@@ -100,7 +100,7 @@ La función corre con `sa-notificaciones-web@` (roles: `datastore.user`, `eventa
 | `GOOGLE_CLOUD_PROJECT` | No | Por defecto `intranet-428417`. En Cloud Run se detecta solo |
 | `ADMIN_SECRET` | Solo para `GET /api/subscribe` | Sin ella el endpoint responde 503. Secreto `web-corporativa-admin-secret[-qa]` |
 | `AGENTE_API_ORIGIN` | Solo si el widget del asistente está activo | Origen del orquestador al que `proxy.ts` reenvía `/agente-api/*` en runtime (`https://agente[-qa].osctopsolutionsgroup.com`). Vacía: el widget recibe 503 |
-| `ESM_INTAKE_URL` | Solo para el Centro de Servicio | Base del canal de la mesa (`https://esm-qa.osctopsolutionsgroup.com/api/intake`). `deploy.ps1` la fija solo en QA. Vacía: `/api/caso/*` responde 503 |
+| `ESM_INTAKE_URL` | Solo para el Centro de Servicio | Base del canal de la mesa (`https://esm-qa.osctopsolutionsgroup.com/api/intake` en QA, `https://osc-one.osctopsolutionsgroup.com/api/intake` en producción). La fija `deploy.ps1`. Vacía: `/api/caso/*` responde 503 |
 | `ESM_INTAKE_KEY` | Solo para el Centro de Servicio | Secreto `esm-intake-api-key[-qa]` del proyecto `esm-osc-one` (`deploy.ps1` da el acceso a la cuenta de servicio de la web) |
 
 Y tres que **no son de runtime** sino de construcción (`ARG` del `Dockerfile`, resueltas en `next build`; ver § Ambientes):
@@ -109,7 +109,7 @@ Y tres que **no son de runtime** sino de construcción (`ARG` del `Dockerfile`, 
 |-----------|-------------|----------|
 | `ENTORNO` | `prod` | `NEXT_PUBLIC_ENTORNO`: módulos de Firestore `web_*_qa`, sin GTM/GA4, `noindex` |
 | `SITE_URL` | vacío = `https://osctopsolutionsgroup.com` | `NEXT_PUBLIC_SITE_URL`: canonical, `og:url`, sitemap |
-| `AGENTE_HABILITADO` | `0` | `NEXT_PUBLIC_AGENTE_HABILITADO`: muestra el botón flotante del asistente |
+| `AGENTE_HABILITADO` | `1` | `NEXT_PUBLIC_AGENTE_HABILITADO`: muestra el botón flotante del asistente |
 
 No hay credenciales de base de datos: la identidad la da la service account del servicio.
 
@@ -128,7 +128,7 @@ Dos ambientes sobre el mismo proyecto `intranet-428417` y el mismo balanceador c
 | Correo de leads | **no sale**: las funciones `notify-web-*` y el barrido solo escuchan los módulos de producción | sí |
 | Analítica (GTM/GA4) | no se carga | sí |
 | Indexación | `noindex` (metadata + `X-Robots-Tag` + `robots.txt` cerrado) | sí |
-| Asistente virtual | widget visible, `AGENTE_API_ORIGIN=https://agente-qa.osctopsolutionsgroup.com` | widget oculto hasta activar `AGENTE_HABILITADO=1` en el disparador |
+| Asistente virtual | widget visible, `AGENTE_API_ORIGIN=https://agente-qa.osctopsolutionsgroup.com` | widget visible, `AGENTE_API_ORIGIN=https://agente.osctopsolutionsgroup.com` |
 | Secreto `ADMIN_SECRET` | `web-corporativa-admin-secret-qa` | `web-corporativa-admin-secret` |
 | Despliegue | `.\deploy.ps1 -Entorno qa`, desde cualquier rama | push a `main` (disparador) o `.\deploy.ps1 -Entorno prod` solo desde `main` con el árbol limpio |
 
@@ -152,7 +152,7 @@ Si el grupo `aplicaciones-qa-osc@` aún no existe en Workspace, pasar personas: 
 2. `.\deploy.ps1 -Entorno qa` (el origen por defecto ya es `agente-qa`). Para apuntar a otro origen: `-AgenteOrigen https://...`; para ocultar el widget: `-SinAgente`.
 3. Abrir `https://web-qa.osctopsolutionsgroup.com` con la cuenta de OSC. El navegador habla con `/agente-api/chat` en el mismo origen; la cookie de IAP acompaña la petición y `proxy.ts` la reenvía al orquestador.
 
-Para pasar el asistente a producción: publicar el orquestador de prod, fijar `AGENTE_API_ORIGIN=https://agente.osctopsolutionsgroup.com` en `web-corporativa-service` y añadir `--build-arg AGENTE_HABILITADO=1` al paso `docker build` del disparador de Cloud Build (o desplegar con `.\deploy.ps1 -Entorno prod`, que ya lo pasa).
+En producción el asistente queda activo por defecto (`AGENTE_HABILITADO=1` en el `Dockerfile`). Las variables de runtime (`AGENTE_API_ORIGIN`, token de origen, canal de la mesa, QUALITA) las fija `.\deploy.ps1 -Entorno prod`; el disparador de `main` solo cambia la imagen y las conserva. Para ocultar el widget de urgencia: `.\deploy.ps1 -Entorno prod -SinAgente` y volver el valor por defecto del `Dockerfile` a `0`, para que el siguiente push a `main` no lo reactive.
 
 ### Probar la notificación de leads en QA
 

@@ -26,7 +26,7 @@ images:
 substitutions:
   _ENTORNO: prod
   _SITE_URL: ""
-  _AGENTE_HABILITADO: "0"
+  _AGENTE_HABILITADO: "1"
   _IMAGEN: us-central1-docker.pkg.dev/intranet-428417/cloud-run-source-deploy/web-corporativa-service:manual
 options:
   logging: CLOUD_LOGGING_ONLY

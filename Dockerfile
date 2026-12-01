@@ -18,9 +18,11 @@ ENV NEXT_TELEMETRY_DISABLED 1
 # QA se construye con deploy.ps1 -Entorno qa (cloudbuild.yaml), que fija:
 #   ENTORNO=qa, SITE_URL=https://web-qa.osctopsolutionsgroup.com, AGENTE_HABILITADO=1
 # Las NEXT_PUBLIC_* se resuelven en `next build`: por eso van aquí y no en Cloud Run.
+# AGENTE_HABILITADO=1: el asistente NOVA está publicado en producción. Para ocultarlo,
+# construir con AGENTE_HABILITADO=0 (deploy.ps1 -SinAgente) o volver este valor a 0.
 ARG ENTORNO=prod
 ARG SITE_URL=""
-ARG AGENTE_HABILITADO=0
+ARG AGENTE_HABILITADO=1
 ENV NEXT_PUBLIC_ENTORNO=$ENTORNO
 ENV NEXT_PUBLIC_SITE_URL=$SITE_URL
 ENV NEXT_PUBLIC_AGENTE_HABILITADO=$AGENTE_HABILITADO
