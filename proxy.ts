@@ -112,7 +112,8 @@ export function proxy(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith(AGENTE_API_PREFIX)) {
     // La aceptación de la política de datos la entrega el servidor (/api/nova/aceptacion), con la
     // evidencia que él mismo arma: desde el navegador esta ruta no existe.
-    if (request.nextUrl.pathname.replace(/\/+$/, "") === "/agente-api/aceptacion") {
+    // Sin distinguir mayúsculas ni barras repetidas: el orquestador (Express) tampoco las distingue.
+    if (request.nextUrl.pathname.toLowerCase().replace(/\/{2,}/g, "/").replace(/\/+$/, "") === "/agente-api/aceptacion") {
       return NextResponse.json({ error: "No encontrado" }, { status: 404 });
     }
     const origin = (process.env.AGENTE_API_ORIGIN ?? "").replace(/\/+$/, "");
@@ -125,6 +126,11 @@ export function proxy(request: NextRequest) {
     // visitante y un token compartido (AGENTE_ORIGEN_TOKEN) para que solo acepte
     // ese dato, y solo tráfico, que venga de la web.
     const headers = new Headers(request.headers);
+    // Al orquestador no le llegan las cookies ni credenciales del visitante, ni cabeceras x-agente-* que
+    // haya puesto por su cuenta: las únicas válidas son las que se fijan aquí abajo.
+    for (const nombre of [...headers.keys()]) {
+      if (nombre === "cookie" || nombre === "authorization" || nombre.startsWith("x-agente-")) headers.delete(nombre);
+    }
     const ipVisitante = ipDelVisitante(request.headers.get("x-forwarded-for"));
     if (ipVisitante) headers.set("x-agente-cliente-ip", ipVisitante);
     const token = process.env.AGENTE_ORIGEN_TOKEN ?? "";

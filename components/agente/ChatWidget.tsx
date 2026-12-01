@@ -33,6 +33,37 @@ import { DeclaracionDatos, EnlacePoliticaDatos, usePoliticaDatos } from "@/compo
  */
 
 type Turno = { rol: "usuario" | "agente"; texto: string };
+type RespuestaChat = { session_id?: string; respuesta?: string; requiere_aceptacion?: boolean; error?: string; en_proceso?: boolean };
+
+/* Recuperación automática: cada cuánto se reenvía un mensaje sin respuesta y hasta cuándo se insiste. */
+const PAUSA_REENVIO_MS = 4000;
+const ESPERA_MAXIMA_MS = 90_000;
+
+/** Identificador del mensaje (UUID v4): permite reenviarlo sin que el servidor lo procese dos veces. */
+function nuevoIdMensaje(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** Enlaces que el chat vuelve clicables: rutas del propio sitio y dominios de OSC. Lo demás queda como texto. */
+const HOSTS_ENLACE = ["osctopsolutionsgroup.com", "osctelecoms.com"];
+function enlaceSeguro(href: string): { href: string; externo: boolean } | null {
+  if (href.startsWith("/")) return href.startsWith("//") || href.startsWith("/\\") ? null : { href, externo: false };
+  try {
+    const u = new URL(href);
+    if (u.protocol !== "https:") return null;
+    const host = u.hostname.toLowerCase();
+    if (!HOSTS_ENLACE.some((d) => host === d || host.endsWith(`.${d}`))) return null;
+    return { href: u.toString(), externo: host !== "osctopsolutionsgroup.com" && host !== "www.osctopsolutionsgroup.com" };
+  } catch {
+    return null;
+  }
+}
 
 const SESSION_KEY = "agente-session-id";
 const TEASER_KEY = "agente-teaser-visto";
@@ -52,9 +83,15 @@ function renderTexto(texto: string) {
   let m: RegExpExecArray | null;
   while ((m = re.exec(texto))) {
     if (m.index > ultimo) partes.push(texto.slice(ultimo, m.index));
-    const href = m[2] ?? m[3];
     const label = m[1] ?? m[3];
-    const externo = /^https?:\/\//.test(href) && !href.startsWith("https://osctopsolutionsgroup.com");
+    const enlace = enlaceSeguro(m[2] ?? m[3]);
+    ultimo = m.index + m[0].length;
+    // Un enlace a un sitio ajeno (que el modelo pudo repetir de lo que escribió el visitante) no se vuelve clicable.
+    if (!enlace) {
+      partes.push(m[0]);
+      continue;
+    }
+    const { href, externo } = enlace;
     partes.push(
       <a
         key={`${m.index}-${href}`}
@@ -67,7 +104,6 @@ function renderTexto(texto: string) {
         {label}
       </a>,
     );
-    ultimo = m.index + m[0].length;
   }
   if (ultimo < texto.length) partes.push(texto.slice(ultimo));
   return partes;
@@ -88,6 +124,10 @@ export default function ChatWidget() {
   const [casilla, setCasilla] = useState(false);
   const [aceptando, setAceptando] = useState(false);
   const [errorAceptacion, setErrorAceptacion] = useState<string | null>(null);
+  // La respuesta tarda más de lo normal y el widget la sigue esperando (reenvío automático).
+  const [demora, setDemora] = useState(false);
+  // Último mensaje que quedó sin respuesta: lo reenvía el botón "Reintentar".
+  const [fallido, setFallido] = useState<{ texto: string; idMensaje: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -206,46 +246,93 @@ export default function ChatWidget() {
     setAceptando(false);
   };
 
+  /*
+   * Envía un mensaje y espera su respuesta, recuperándose sola de los cortes: si la respuesta no llega (corte
+   * de red, del balanceador o error del servidor), reenvía el MISMO mensaje con el mismo `id_mensaje`. El
+   * orquestador no lo procesa dos veces: devuelve la respuesta ya calculada o avisa que sigue en proceso (202).
+   * La persona no tiene que escribir nada para "destrabar" la conversación.
+   */
+  const pedirRespuesta = async (texto: string, idMensaje: string): Promise<{ tipo: "ok" | "cerrada" | "error"; data?: RespuestaChat }> => {
+    const inicio = Date.now();
+    let reinicios = 0;
+    let reenviosSinSesion = 0;
+    for (;;) {
+      const sesion = leerSesion();
+      let res: Response | null = null;
+      let data: RespuestaChat = {};
+      try {
+        res = await fetch("/agente-api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            mensaje: texto,
+            id_mensaje: idMensaje,
+            pagina: pathname ?? undefined,
+            ...(sesion ? { session_id: sesion } : {}),
+          }),
+        });
+        data = (await res.json().catch(() => ({}))) as RespuestaChat;
+      } catch {
+        res = null;
+      }
+
+      if (res && res.status === 200 && typeof data.respuesta === "string") return { tipo: "ok", data };
+      if (res && res.status === 400 && data.error === "Sesión no encontrada" && reinicios < 1) {
+        // La conversación anterior venció: el mensaje abre una nueva, sin molestar a la persona.
+        olvidarSesion();
+        reinicios += 1;
+        continue;
+      }
+      const muyRapido = res?.status === 429 && data.error === "Demasiado rápido";
+      if (res && res.status === 429 && !muyRapido) {
+        return typeof data.respuesta === "string" ? { tipo: "cerrada", data } : { tipo: "error" };
+      }
+      if (res && res.status >= 400 && res.status < 500 && !muyRapido) return { tipo: "error" };
+
+      // 202 (sigue en proceso), 5xx, corte de red o "demasiado rápido": esperar y reenviar el mismo mensaje.
+      if (Date.now() - inicio > ESPERA_MAXIMA_MS) return { tipo: "error" };
+      // Sin sesión todavía (primer mensaje) el servidor no puede reconocer el reenvío: se reintenta una sola vez.
+      if (!sesion && (reenviosSinSesion += 1) > 1) return { tipo: "error" };
+      setDemora(true);
+      await new Promise((r) => setTimeout(r, PAUSA_REENVIO_MS));
+    }
+  };
+
+  const procesar = async (texto: string, idMensaje: string) => {
+    setEstado("enviando");
+    setDemora(false);
+    setFallido(null);
+    const r = await pedirRespuesta(texto, idMensaje);
+    setDemora(false);
+    if (r.tipo === "ok" && r.data) {
+      if (r.data.session_id) guardarSesion(r.data.session_id);
+      setTurnos((t) => [...t, { rol: "agente", texto: r.data!.respuesta as string }]);
+      setPideAceptacion(r.data.requiere_aceptacion === true);
+      if (r.data.requiere_aceptacion !== true) setCasilla(false);
+      setEstado("idle");
+    } else if (r.tipo === "cerrada" && r.data) {
+      setTurnos((t) => [...t, { rol: "agente", texto: r.data!.respuesta as string }]);
+      setEstado("cerrada");
+    } else {
+      setFallido({ texto, idMensaje });
+      setEstado("error");
+    }
+  };
+
   const enviar = async (e: React.FormEvent) => {
     e.preventDefault();
     const texto = mensaje.trim();
     if (!texto || estado === "enviando" || estado === "cerrada") return;
-
     setTurnos((t) => [...t, { rol: "usuario", texto }]);
     setMensaje("");
-    setEstado("enviando");
+    await procesar(texto, nuevoIdMensaje());
+  };
 
-    try {
-      const sesion = leerSesion();
-      const res = await fetch("/agente-api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          mensaje: texto,
-          pagina: pathname ?? undefined,
-          ...(sesion ? { session_id: sesion } : {}),
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-
-      if (res.ok && typeof data.respuesta === "string") {
-        if (data.session_id) guardarSesion(data.session_id);
-        setTurnos((t) => [...t, { rol: "agente", texto: data.respuesta }]);
-        setPideAceptacion(data.requiere_aceptacion === true);
-        if (data.requiere_aceptacion !== true) setCasilla(false);
-        setEstado("idle");
-      } else if (res.status === 429 && typeof data.respuesta === "string") {
-        setTurnos((t) => [...t, { rol: "agente", texto: data.respuesta }]);
-        setEstado("cerrada");
-      } else if (res.status === 400 && data.error === "Sesión no encontrada") {
-        olvidarSesion();
-        setEstado("error");
-      } else {
-        setEstado("error");
-      }
-    } catch {
-      setEstado("error");
-    }
+  // Botón "Reintentar": reenvía el último mensaje (mismo id: si ya se había procesado, llega su respuesta).
+  const reintentar = () => {
+    const f = fallido;
+    if (!f || estado === "enviando") return;
+    void procesar(f.texto, f.idMensaje);
   };
 
   return (
@@ -349,14 +436,25 @@ export default function ChatWidget() {
             {estado === "enviando" && (
               <div className="flex items-center gap-2 text-xs" style={{ color: "#6B6A99" }}>
                 <Loader2 size={12} className="animate-spin" />
-                Escribiendo…
+                {demora ? "Sigo trabajando en tu mensaje, dame unos segundos…" : "Escribiendo…"}
               </div>
             )}
             {estado === "error" && (
-              <div className="flex items-center gap-1.5 text-xs text-amber-600">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-amber-600" role="alert">
                 <AlertCircle size={12} />
+                <span>No pudimos responder. No necesitas escribir de nuevo:</span>
+                {fallido && (
+                  <button
+                    type="button"
+                    onClick={reintentar}
+                    className="rounded-full px-3 py-1 text-xs font-bold text-white"
+                    style={{ background: GRADIENTE }}
+                  >
+                    Reintentar
+                  </button>
+                )}
                 <span>
-                  No pudimos responder. Intenta de nuevo o usa el{" "}
+                  o usa el{" "}
                   <a href="/contacto" className="underline">
                     formulario de contacto
                   </a>
