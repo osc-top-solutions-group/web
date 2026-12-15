@@ -15,7 +15,10 @@ const REPORT_ENDPOINT = "/api/csp-report";
  * una página estática bajo política estricta queda sin hidratar al activar
  * enforcing (los scripts flight self.__next_f.push no llevan nonce).
  *
- * Deliberadamente NO se emiten aquí: frame-ancestors, Strict-Transport-Security,
+ * frame-ancestors SÍ va en esta CSP: el ALB de GCP reemplaza la cabecera
+ * Content-Security-Policy de la respuesta si la define como custom header, así
+ * que la del balanceador se retiró y la app emite la política completa.
+ * Deliberadamente NO se emiten aquí: Strict-Transport-Security,
  * X-Content-Type-Options ni Referrer-Policy — el Global External ALB de GCP ya
  * los envía y duplicarlos causa intersecciones/conflictos en el navegador.
  */
@@ -82,6 +85,8 @@ function buildCsp(scriptSrc: string): string {
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
+    // Antes la enviaba el balanceador (custom header); ahora va aquí (ver arriba)
+    "frame-ancestors 'self'",
     "upgrade-insecure-requests",
     `report-uri ${REPORT_ENDPOINT}`,
     "report-to csp-endpoint",
