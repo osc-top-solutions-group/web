@@ -7,6 +7,12 @@ const nextConfig: NextConfig = {
   experimental: { proxyTimeout: 60_000 },
   async redirects() {
     return [
+      /* ── URL heredada del sitio WordPress (la más visitada en los reportes CSP) ── */
+      {
+        source: "/home",
+        destination: "/",
+        permanent: true,
+      },
       /* ── Legacy slug redirects (Spanish canonical) ── */
       {
         source: "/soluciones/cross-protection",

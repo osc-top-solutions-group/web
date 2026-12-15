@@ -4,7 +4,8 @@ import { ES_PRODUCCION } from "@/lib/entorno";
 const REPORT_ENDPOINT = "/api/csp-report";
 
 /*
- * CSP diferenciado por ruta, en modo Report-Only mientras se observa.
+ * CSP diferenciado por ruta, en modo ENFORCING (dic-2026, hallazgo SecurityScorecard
+ * "CSP contiene directivas generales"). Antes estuvo en Report-Only para observar.
  *
  * DEFAULT = POLÍTICA ESTRICTA (nonce, sin unsafe-inline). Toda ruta que no
  * esté clasificada explícitamente en MARKETING_PREFIXES hereda la política
@@ -35,6 +36,7 @@ const MARKETING_PREFIXES = [
   "/carrera",
   "/compliance",
   "/contacto",
+  "/frente-critico",
   "/guias",
   "/industrias",
   "/inversionistas",
@@ -71,15 +73,15 @@ function buildCsp(scriptSrc: string): string {
     // next/font auto-hospeda Montserrat/Inter
     "font-src 'self'",
     // cdn.jsdelivr.net: GeoJSON del mapa (react-simple-maps, fetch en cliente)
-    // dominios de Google: beacons de GA4 (incluye endpoints regionales)
-    "connect-src 'self' https://cdn.jsdelivr.net https://www.google-analytics.com https://analytics.google.com https://*.google-analytics.com https://stats.g.doubleclick.net",
+    // dominios de Google: beacons de GA4 (incluye endpoints regionales,
+    // www.google.com/g/collect y googletagmanager.com/td, vistos en los reportes CSP)
+    "connect-src 'self' https://cdn.jsdelivr.net https://www.google-analytics.com https://analytics.google.com https://*.google-analytics.com https://stats.g.doubleclick.net https://www.google.com https://www.googletagmanager.com",
     // Spotify: embeds de podcast · googletagmanager: iframe <noscript> de GTM
     "frame-src 'self' https://open.spotify.com https://www.googletagmanager.com",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    // Nota: en Report-Only esta directiva no tiene efecto; aplica al pasar a enforcing
     "upgrade-insecure-requests",
     `report-uri ${REPORT_ENDPOINT}`,
     "report-to csp-endpoint",
@@ -160,7 +162,7 @@ export function proxy(request: NextRequest) {
   }
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
-  response.headers.set("Content-Security-Policy-Report-Only", csp);
+  response.headers.set("Content-Security-Policy", csp);
   response.headers.set("Reporting-Endpoints", `csp-endpoint="${REPORT_ENDPOINT}"`);
   // QA: que ningún buscador indexe web-qa.* aunque IAP se desactive algún día.
   // Cabecera en runtime: cubre también estáticos y rutas que no leen metadata.
