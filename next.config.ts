@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // No revelar la tecnología del sitio (cabecera X-Powered-By). ColCERT AD-20260626-035, A02.
+  poweredByHeader: false,
   // Reenvío de /agente-api/* al asistente (proxy.ts): el valor por defecto corta a los 30 s y un turno lento
   // de NOVA (reintento del modelo) terminaba en error para el visitante aunque sí se hubiera procesado.
   experimental: { proxyTimeout: 60_000 },

@@ -2,13 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { envios, MODULOS } from "@/lib/firebase/server";
 import { validateSuscripcion } from "@/lib/forms";
-import { readJson, clientMeta, secretMatches } from "@/lib/request";
+import { readJson, clientMeta } from "@/lib/request";
 
 /** Código gRPC ALREADY_EXISTS — lo lanza `create()` cuando el documento ya está. */
 const ALREADY_EXISTS = 6;
-
-/** Tope de suscriptores que devuelve el GET administrativo. */
-const MAX_LISTADO = 5000;
 
 /**
  * POST /api/subscribe — alta en `formularios/web_suscriptores/envios/{email}`.
@@ -40,42 +37,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ message: "Este email ya está suscrito" }, { status: 409 });
     }
     console.error("[subscribe] error al escribir en Firestore:", err);
-    return NextResponse.json({ message: "Error interno del servidor" }, { status: 500 });
-  }
-}
-
-/**
- * GET /api/subscribe — listado administrativo de suscriptores.
- *
- * El secreto va en `Authorization: Bearer <ADMIN_SECRET>`, no en la query
- * string: los parámetros de URL quedan escritos de forma permanente en los
- * logs del balanceador y de Cloud Run.
- */
-export async function GET(req: NextRequest) {
-  const bearer = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? null;
-
-  if (!process.env.ADMIN_SECRET) {
-    console.error("[subscribe] ADMIN_SECRET no está configurado; se niega el acceso");
-    return NextResponse.json({ message: "No disponible" }, { status: 503 });
-  }
-  if (!secretMatches(bearer, process.env.ADMIN_SECRET)) {
-    return NextResponse.json({ message: "No autorizado" }, { status: 401 });
-  }
-
-  try {
-    const snap = await envios(MODULOS.suscriptores)
-      .orderBy("createdAt", "desc")
-      .limit(MAX_LISTADO)
-      .get();
-
-    const subscribers = snap.docs.map((d) => {
-      const { email, estado, createdAt } = d.data();
-      return { email, estado, subscribedAt: createdAt?.toDate?.()?.toISOString() ?? null };
-    });
-
-    return NextResponse.json({ subscribers, count: subscribers.length });
-  } catch (err) {
-    console.error("[subscribe] error al leer de Firestore:", err);
     return NextResponse.json({ message: "Error interno del servidor" }, { status: 500 });
   }
 }

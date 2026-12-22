@@ -53,15 +53,3 @@ export function clientMeta(req: NextRequest) {
     referer: req.headers.get("referer")?.slice(0, 500) ?? null,
   };
 }
-
-/**
- * Compara un secreto en tiempo constante.
- * `!==` filtra información por el tiempo que tarda en fallar.
- */
-export function secretMatches(provided: string | null, expected: string | undefined): boolean {
-  if (!provided || !expected) return false;
-  if (provided.length !== expected.length) return false;
-  let diff = 0;
-  for (let i = 0; i < provided.length; i++) diff |= provided.charCodeAt(i) ^ expected.charCodeAt(i);
-  return diff === 0;
-}

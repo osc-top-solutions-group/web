@@ -41,7 +41,6 @@ Deny-all no limita a esta aplicación: el Admin SDK omite las reglas por diseño
 | `POST /api/contacto` | Pública. Validación en `lib/forms.ts` |
 | `POST /api/frente-critico` | Pública. Validación en `lib/forms.ts`; exige `consentimiento: true` |
 | `POST /api/subscribe` | Pública. 409 si el correo ya existe |
-| `GET /api/subscribe` | `Authorization: Bearer $ADMIN_SECRET` |
 | `GET /api/vcard/mauricio-rubio` | Pública, contenido estático |
 | `POST /api/caso` | Pública. Abre un caso de cliente en la mesa de servicio (OSC One) y devuelve su número. Validación en `lib/forms.ts` |
 | `POST /api/solicitud` | Pública. Radica en la mesa una solicitud que no es un caso de cliente (PQRS, certificado laboral, proveedores, información comercial, cotización, otra) desde `/osc-connect/solicitudes`. Tipos y datos en `SOLICITUDES` de `lib/forms.ts` (los mismos del asistente NOVA) |
@@ -98,7 +97,7 @@ La función corre con `sa-notificaciones-web@` (roles: `datastore.user`, `eventa
 | Variable | Requerida | Notas |
 |----------|-----------|-------|
 | `GOOGLE_CLOUD_PROJECT` | No | Por defecto `intranet-428417`. En Cloud Run se detecta solo |
-| `ADMIN_SECRET` | Solo para `GET /api/subscribe` | Sin ella el endpoint responde 503. Secreto `web-corporativa-admin-secret[-qa]` |
+| `ADMIN_SECRET` | Sin uso desde dic-2026 (se retiró `GET /api/subscribe`) | `deploy.ps1` aún lo crea y lo monta |
 | `AGENTE_API_ORIGIN` | Solo si el widget del asistente está activo | Origen del orquestador al que `proxy.ts` reenvía `/agente-api/*` en runtime (`https://agente[-qa].osctopsolutionsgroup.com`). Vacía: el widget recibe 503 |
 | `ESM_INTAKE_URL` | Solo para el Centro de Servicio | Base del canal de la mesa (`https://esm-qa.osctopsolutionsgroup.com/api/intake` en QA, `https://osc-one.osctopsolutionsgroup.com/api/intake` en producción). La fija `deploy.ps1`. Vacía: `/api/caso/*` responde 503 |
 | `ESM_INTAKE_KEY` | Solo para el Centro de Servicio | Secreto `esm-intake-api-key[-qa]` del proyecto `esm-osc-one` (`deploy.ps1` da el acceso a la cuenta de servicio de la web) |
