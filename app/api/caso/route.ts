@@ -14,7 +14,7 @@ import { aceptacionParaRegistro, evidenciaConsentimiento } from "@/lib/consentim
  */
 export async function POST(req: NextRequest) {
   const parsed = await readJson(req);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: parsed.status });
 
   // Al bot se le responde como a un humano (sin número de caso) y no se crea nada.
   const bot = detectBot(parsed.body);

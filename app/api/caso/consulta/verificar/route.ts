@@ -12,7 +12,7 @@ import { esm, COOKIE_CONSULTA, COOKIE_CONSULTA_MAX_AGE, COOKIE_CONSULTA_PATH, ME
  */
 export async function POST(req: NextRequest) {
   const parsed = await readJson(req);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: parsed.status });
   const b = (parsed.body ?? {}) as Record<string, unknown>;
 
   const caso = validateNumeroCaso(b.caso);

@@ -12,7 +12,7 @@ import { esm, MESA_NO_DISPONIBLE } from "@/lib/esm";
  */
 export async function POST(req: NextRequest) {
   const parsed = await readJson(req);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: parsed.status });
 
   const caso = validateNumeroCaso((parsed.body as Record<string, unknown> | null)?.caso);
   if (!caso.ok) return NextResponse.json({ error: caso.error }, { status: 400 });

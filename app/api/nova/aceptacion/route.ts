@@ -19,7 +19,7 @@ const NO_DISPONIBLE = "No pudimos registrar su aceptación. Por favor intente de
 
 export async function POST(req: NextRequest) {
   const parsed = await readJson(req);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: parsed.status });
   const b = (parsed.body && typeof parsed.body === "object" ? parsed.body : {}) as Record<string, unknown>;
 
   const sesion = typeof b.session_id === "string" ? b.session_id : "";
