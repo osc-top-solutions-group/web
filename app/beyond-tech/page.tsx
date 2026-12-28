@@ -110,7 +110,7 @@ const posts = [
     excerpt: "Redes privadas y soluciones de conectividad avanzada que posicionan a la minería 4.0 con mayor eficiencia, seguridad y continuidad operativa en LATAM.",
     date: "2025",
     readTime: "5 min",
-    image: "https://osctopsolutionsgroup.com/wp-content/uploads/2026/02/Mineria.jpg",
+    image: "",
     href: "/beyond-tech/blog/redes-privadas-mineria-4-0",
   },
   {
@@ -140,7 +140,7 @@ const posts = [
     excerpt: "El factor humano es el eslabón más crítico en cualquier estrategia de seguridad. La concientización y el entrenamiento del personal son componentes esenciales de una defensa integral.",
     date: "2025",
     readTime: "4 min",
-    image: "https://osctopsolutionsgroup.com/wp-content/uploads/2024/04/La-Clave-Humana-en-la-Ciberseguridad.webp",
+    image: "",
     href: "/beyond-tech/blog/la-clave-humana-en-la-ciberseguridad",
   },
   {
@@ -150,7 +150,7 @@ const posts = [
     excerpt: "Estrategias para monetizar el potencial real del 5G mediante innovación en cloud y edge computing, posicionando a los operadores como socios estratégicos en sectores exigentes.",
     date: "2025",
     readTime: "6 min",
-    image: "https://osctopsolutionsgroup.com/wp-content/uploads/2024/04/Monetizacion-efectiva-de-5G-Innovacion-en-la-nube-y-el-borde.webp",
+    image: "",
     href: "/beyond-tech/blog/monetizacion-efectiva-de-5g",
   },
   {
@@ -160,7 +160,7 @@ const posts = [
     excerpt: "Cómo Lumu aplica transferencia de conocimiento y aprendizaje continuo como eje central de su estrategia de ciberseguridad para infraestructuras críticas en LATAM.",
     date: "2025",
     readTime: "5 min",
-    image: "https://osctopsolutionsgroup.com/wp-content/uploads/2024/04/La-estrategia-de-lumu-en-ciberseguridad.png",
+    image: "",
     href: "/beyond-tech/blog/estrategia-lumu-ciberseguridad",
   },
 ];
