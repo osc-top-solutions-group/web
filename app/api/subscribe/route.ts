@@ -16,7 +16,7 @@ const ALREADY_EXISTS = 6;
  */
 export async function POST(req: NextRequest) {
   const parsed = await readJson(req);
-  if (!parsed.ok) return NextResponse.json({ message: parsed.error }, { status: 400 });
+  if (!parsed.ok) return NextResponse.json({ message: parsed.error }, { status: parsed.status });
 
   const valid = validateSuscripcion(parsed.body);
   if (!valid.ok) return NextResponse.json({ message: "Email inválido" }, { status: 400 });

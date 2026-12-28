@@ -8,7 +8,7 @@ import { evidenciaConsentimiento, registrarAceptacionSinCaso } from "@/lib/conse
 /** POST /api/contacto — registra un lead en `formularios/web_contacto/envios`. */
 export async function POST(req: NextRequest) {
   const parsed = await readJson(req);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: parsed.status });
 
   // Anti-bots antes de validar: al bot se le responde igual que a un humano
   // (200 sin detalle) para no darle señal de qué heurística lo detectó.
